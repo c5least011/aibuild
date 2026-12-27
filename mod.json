@@ -1,0 +1,16 @@
+{
+  "geode": "6.2.0",
+  "gd": { "android": "2.2081", "win": "2.2081" },
+  "id": "user.ai-deco",
+  "name": "AI Deco",
+  "version": "v0.1.0",
+  "developer": "user",
+  "description": "AI deco, optimize, restructure",
+  "settings": {
+    "url": { "type": "string", "name": "API URL", "default": "https://api.openai.com/v1/chat/completions" },
+    "key": { "type": "string", "name": "API key", "default": "" },
+    "model": { "type": "string", "name": "Model", "default": "" },
+    "max": { "type": "int", "name": "Max object", "default": 300, "min": 10, "max": 2000 },
+    "ref": { "type": "file", "name": "Anh inspire", "default": "" }
+  }
+}
