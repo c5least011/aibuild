@@ -118,7 +118,7 @@ static void generate(LevelEditorLayer* l, std::string const& prompt) {
     msgs.push(matjson::makeObject({{"role", "user"}, {"content", content}}));
     auto req = web::WebRequest();
     req.header("Authorization", "Bearer " + key);
-    req.timeout(std::chrono::seconds(180));
+    req.timeout(asp::Duration::fromSecs(180));
     req.bodyJSON(matjson::makeObject({{"model", model}, {"messages", msgs}}));
 
     busy = true;
