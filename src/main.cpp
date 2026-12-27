@@ -5,6 +5,7 @@
 #include <Geode/utils/async.hpp>
 #include <Geode/utils/base64.hpp>
 #include <Geode/ui/TextInput.hpp>
+#include <Geode/ui/MDTextArea.hpp>
 #include <ctime>
 #include "core.hpp"
 
@@ -22,7 +23,19 @@ struct sel {
     float x = 1e9f, y = 1e9f, x2 = -1e9f, y2 = -1e9f;
 };
 
-static void say(std::string const& s) { Notification::create(s)->show(); }
+static std::string chatlog, lastout, lastkey;
+static MDTextArea* view = nullptr;
+
+// tin moi nhat nam tren cung
+static void post(std::string const& who, std::string const& s) {
+    chatlog = "**" + who + ":** " + s + "\n\n" + chatlog;
+    if (chatlog.size() > 4000) chatlog.resize(std::min(chatlog.rfind("\n\n", 3800), size_t(3800)));
+    if (view) view->setString(chatlog.c_str());
+}
+static void say(std::string const& s) {
+    Notification::create(s)->show();
+    post("Mod", s);
+}
 
 static sel pick(LevelEditorLayer* l) {
     sel r;
@@ -81,6 +94,8 @@ static void savesample(LevelEditorLayer* l, std::string const& tag) {
     say(ok.isOk() ? "Da luu mau" : "Luu loi");
 }
 
+static void removeai(LevelEditorLayer*, bool quiet = false);
+
 static void generate(LevelEditorLayer* l, std::string const& prompt) {
     if (busy) return say("Dang tao, doi chut");
     auto mod = Mod::get();
@@ -100,6 +115,11 @@ static void generate(LevelEditorLayer* l, std::string const& prompt) {
         "Style: {}\nLAYOUT:\n", w, h, max, prompt);
     for (auto o : s.objs) text += dump(l, o, ox, oy) + "\n";
     text += examples(prompt, w, h);
+    text += "You may add ONE line starting with # as a short note to the user.\n";
+    auto area = fmt::format("{} {} {} {}", ox, oy, w, h);
+    if (area != lastkey) lastout.clear();
+    lastkey = area;
+    if (!lastout.empty()) text += "Your previous deco is below. Apply the Style request as a change and return the FULL new list:\n" + lastout;
 
     matjson::Value content = text;
     auto ref = mod->getSettingValue<asp::fs::Path>("ref");
@@ -122,6 +142,7 @@ static void generate(LevelEditorLayer* l, std::string const& prompt) {
     req.bodyJSON(matjson::makeObject({{"model", model}, {"messages", msgs}}));
 
     busy = true;
+    post("Ban", prompt);
     say("AI dang deco...");
     task.spawn(req.post(url), [w, h, ox, oy, max, ref = WeakRef<LevelEditorLayer>(l)](web::WebResponse res) {
         busy = false;
@@ -133,7 +154,12 @@ static void generate(LevelEditorLayer* l, std::string const& prompt) {
         auto txt = j.unwrap()["choices"][0]["message"]["content"].asString();
         if (txt.isErr()) return say("Khong co noi dung tra ve");
         auto items = core::read(txt.unwrap(), w, h, max);
+        for (auto& line : core::split(txt.unwrap(), '\n'))
+            if (line.starts_with("#")) { post("AI", line.substr(1)); break; }
         if (items.empty()) return say("AI tra sai dinh dang");
+        removeai(l.data(), true);
+        lastout.clear();
+        for (auto& i : items) lastout += core::row(i) + "\n";
         auto made = l->createObjectsFromString(core::build(items, ox, oy), true, true);
         if (!made) return say("Khong tao duoc object");
         auto f = static_cast<edl*>(l.data())->m_fields.self();
@@ -148,13 +174,17 @@ static void generate(LevelEditorLayer* l, std::string const& prompt) {
     });
 }
 
-static void removeai(LevelEditorLayer* l) {
+static void removeai(LevelEditorLayer* l, bool quiet) {
     auto f = static_cast<edl*>(l)->m_fields.self();
-    l->m_editorUI->deselectAll();
+    auto chosen = l->m_editorUI->getSelectedObjects();
+    for (auto& o : f->ai)
+        if (chosen && chosen->containsObject(o.data())) { l->m_editorUI->deselectAll(); break; }
     auto all = l->getAllObjects();
     for (auto& o : f->ai)
         if (all->containsObject(o.data())) l->removeObject(o.data(), true);
     f->ai.clear();
+    if (quiet) return;
+    lastout.clear();
     say("Da xoa deco AI");
 }
 
@@ -188,29 +218,98 @@ static void restructure(LevelEditorLayer* l) {
 
 class aipop : public Popup {
     Ref<LevelEditorLayer> l;
+    CCNode* chat = nullptr;
+    CCNode* cfg = nullptr;
     TextInput* in = nullptr;
+    std::vector<TextInput*> f;
 
+    static void btn(CCNode* page, char const* name, CCPoint pos, std::function<void()> fn) {
+        auto spr = ButtonSprite::create(name);
+        spr->setScale(.5f);
+        auto menu = CCMenu::create();
+        menu->setPosition(pos);
+        menu->addChild(CCMenuItemExt::createSpriteExtra(spr, [fn](auto) { fn(); }));
+        page->addChild(menu);
+    }
+    static TextInput* field(CCNode* page, char const* hint, float y, float w, std::string const& val) {
+        auto t = TextInput::create(w, hint);
+        t->setCommonFilter(CommonFilter::Any);
+        t->setMaxCharCount(400);
+        t->setString(val);
+        t->setScale(.8f);
+        t->setPosition({190, y});
+        page->addChild(t);
+        return t;
+    }
+    void tab(bool settings) {
+        // an xa khoi man hinh de khong nhan cham
+        chat->setVisible(!settings);
+        cfg->setVisible(settings);
+        chat->setPositionX(settings ? 5000.f : 0.f);
+        cfg->setPositionX(settings ? 0.f : 5000.f);
+    }
+    void send() {
+        auto s = std::string(in->getString());
+        if (s.empty()) return say("Nhap yeu cau truoc");
+        generate(l, s);
+        if (busy) in->setString("");
+    }
+    void save() {
+        auto mod = Mod::get();
+        mod->setSettingValue<std::string>("url", std::string(f[0]->getString()));
+        mod->setSettingValue<std::string>("key", std::string(f[1]->getString()));
+        mod->setSettingValue<std::string>("model", std::string(f[2]->getString()));
+        int64_t n = std::strtol(std::string(f[3]->getString()).c_str(), nullptr, 10);
+        mod->setSettingValue<int64_t>("max", std::clamp<int64_t>(n, 10, 2000));
+        mod->setSettingValue<asp::fs::Path>("ref", asp::fs::Path(std::string(f[4]->getString())));
+        say("Da luu settings");
+        tab(false);
+    }
     bool init(LevelEditorLayer* lel) {
-        if (!Popup::init(360.f, 180.f)) return false;
+        if (!Popup::init(420.f, 270.f)) return false;
         l = lel;
         setTitle("AI Deco");
-        in = TextInput::create(300.f, "style / tag");
+        chat = CCNode::create();
+        cfg = CCNode::create();
+        m_mainLayer->addChild(chat);
+        m_mainLayer->addChild(cfg);
+        btn(m_mainLayer, "Chat", {55, 248}, [this] { tab(false); });
+        btn(m_mainLayer, "Setting", {350, 248}, [this] { tab(true); });
+
+        view = MDTextArea::create(chatlog.empty() ? "Chon layout roi nhan yeu cau." : chatlog, {390.f, 130.f});
+        view->setPosition({210, 165});
+        chat->addChild(view);
+        in = TextInput::create(320.f, "Nhap yeu cau...");
         in->setCommonFilter(CommonFilter::Any);
-        in->setMaxCharCount(150);
-        m_mainLayer->addChildAtPosition(in, Anchor::Center, {0, 30});
-        auto add = [this](char const* name, float x, float y, auto fn) {
-            auto spr = ButtonSprite::create(name);
-            spr->setScale(.6f);
-            auto b = CCMenuItemExt::createSpriteExtra(spr, [fn](auto) { fn(); });
-            m_buttonMenu->addChildAtPosition(b, Anchor::Center, {x, y});
+        in->setMaxCharCount(300);
+        in->setPosition({180, 78});
+        chat->addChild(in);
+        btn(chat, "Gui", {375, 78}, [this] { send(); });
+        btn(chat, "Xoa AI", {55, 40}, [this] { removeai(l); });
+        btn(chat, "Luu mau", {130, 40}, [this] { savesample(l, std::string(in->getString())); });
+        btn(chat, "Optimize", {220, 40}, [this] { optimize(l); });
+        btn(chat, "Restructure", {330, 40}, [this] { restructure(l); });
+
+        auto mod = Mod::get();
+        std::string vals[] = {
+            mod->getSettingValue<std::string>("url"),
+            mod->getSettingValue<std::string>("key"),
+            mod->getSettingValue<std::string>("model"),
+            fmt::format("{}", mod->getSettingValue<int64_t>("max")),
+            std::string(mod->getSettingValue<asp::fs::Path>("ref").string())
         };
-        add("Deco", -110, -20, [this] { generate(l, in->getString()); });
-        add("Xoa AI", 0, -20, [this] { removeai(l); });
-        add("Luu mau", 110, -20, [this] { savesample(l, in->getString()); });
-        add("Optimize", -60, -60, [this] { optimize(l); });
-        add("Restructure", 70, -60, [this] { restructure(l); });
+        char const* hints[] = {"API URL", "API key", "Model", "Max object", "Duong dan anh inspire"};
+        for (int i = 0; i < 5; i++) {
+            float y = 205.f - i * 34;
+            f.push_back(field(cfg, hints[i], y, 380.f, vals[i]));
+            btn(cfg, "Dan", {385, y}, [this, i] { f[i]->setString(utils::clipboard::read()); });
+        }
+        f[1]->setPasswordMode(true);
+        btn(cfg, "Luu", {210, 28}, [this] { save(); });
+        tab(false);
         return true;
     }
+    ~aipop() { view = nullptr; }
 public:
     static aipop* create(LevelEditorLayer* l) {
         auto p = new aipop();
