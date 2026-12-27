@@ -24,13 +24,13 @@ struct sel {
 };
 
 static std::string chatlog, lastout, lastkey;
-static MDTextArea* view = nullptr;
+static MDTextArea* chatview = nullptr;
 
 // tin moi nhat nam tren cung
 static void post(std::string const& who, std::string const& s) {
     chatlog = "**" + who + ":** " + s + "\n\n" + chatlog;
     if (chatlog.size() > 4000) chatlog.resize(std::min(chatlog.rfind("\n\n", 3800), size_t(3800)));
-    if (view) view->setString(chatlog.c_str());
+    if (chatview) chatview->setString(chatlog.c_str());
 }
 static void say(std::string const& s) {
     Notification::create(s)->show();
@@ -276,9 +276,9 @@ class aipop : public Popup {
         btn(m_mainLayer, "Chat", {55, 248}, [this] { tab(false); });
         btn(m_mainLayer, "Setting", {350, 248}, [this] { tab(true); });
 
-        view = MDTextArea::create(chatlog.empty() ? "Chon layout roi nhan yeu cau." : chatlog, {390.f, 130.f});
-        view->setPosition({210, 165});
-        chat->addChild(view);
+        chatview = MDTextArea::create(chatlog.empty() ? "Chon layout roi nhan yeu cau." : chatlog, {390.f, 130.f});
+        chatview->setPosition({210, 165});
+        chat->addChild(chatview);
         in = TextInput::create(320.f, "Nhap yeu cau...");
         in->setCommonFilter(CommonFilter::Any);
         in->setMaxCharCount(300);
@@ -309,7 +309,7 @@ class aipop : public Popup {
         tab(false);
         return true;
     }
-    ~aipop() { view = nullptr; }
+    ~aipop() { chatview = nullptr; }
 public:
     static aipop* create(LevelEditorLayer* l) {
         auto p = new aipop();
